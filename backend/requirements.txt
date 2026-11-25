@@ -1,0 +1,14 @@
+fastapi
+uvicorn[standard]
+pydantic
+pydantic-settings
+sqlalchemy
+python-jose[cryptography]
+bcrypt
+python-multipart
+pypdf
+numpy
+scikit-learn
+pytest
+httpx
+pytest-cov
