@@ -1,5 +1,8 @@
 from sqlalchemy import select
+from pathlib import Path
 
+from app.data.sample_docs import SAMPLE_DOCS
+from app.rag.ingestion import ingest_directory, ingest_many
 from app import models  # noqa: F401
 from app.auth.security import hash_password
 from app.config import settings
@@ -30,6 +33,9 @@ def main():
     Base.metadata.create_all(bind=engine)
     with SessionLocal() as db:
         print(f"Created {seed_users(db)} user(s).")
+        print(f"Ingested {ingest_many(db, SAMPLE_DOCS)} sample document(s).")
+        docs_folder = Path(__file__).parent / "data" / "docs"
+        print(f"Ingested {ingest_directory(db, docs_folder)} document(s) from .txt files.")
 
 
 if __name__ == "__main__":
