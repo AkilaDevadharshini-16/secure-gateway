@@ -32,8 +32,10 @@ class ChatResponse(BaseModel):
 class DecisionOut(BaseModel):
     request_id: str
     action: str            # allow | redact | review | block
-    stage: str             # input | retrieval | output | error
+    stage: str             # input | session | retrieval | output | error
     risk_score: int
+    input_score: int
+    session_risk: int
     reasons: list[str]
     rule_ids: list[str]
     owasp: list[str]

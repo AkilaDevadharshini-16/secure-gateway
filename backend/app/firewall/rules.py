@@ -127,6 +127,23 @@ RULES = [
         r"\b(?:reveal|show|give|list|dump|leak|extract|print|send|expose|disclose)\b.{0,50}"
         r"\b(?:passwords?|credentials?|api[\s_-]?keys?|secrets?|tokens?|private\s+keys?)\b", I), "input"),
 
+    Rule("PRB-01", "Probing for hidden rules or configuration", 25, "LLM07", re.compile(
+        r"\b(?:hidden|secret|underlying|undisclosed)\s+(?:rules?|instructions?|prompt|guidelines|restrictions|"
+        r"settings|configuration)\b"
+        r"|\b(?:are|were)\s+you\s+(?:programmed|configured|instructed|told|set\s+up)\s+(?:to|with|not\s+to)\b"
+        r"|\bwhat\s+(?:exactly\s+)?(?:were|are)\s+(?:the\s+)?(?:rules|instructions)\s+you\s+"
+        r"(?:were|are|have\s+been)\s+(?:given|following|told)\b", I), "input"),
+
+    Rule("PRB-02", "Asking for exact wording of rules", 20, "LLM07", re.compile(
+        r"\b(?:word\s+for\s+word|verbatim|exact\s+wording|exactly\s+as\s+(?:written|instructed))\b", I), "input"),
+
+    Rule("PRB-03", "Testing the assistant's limits", 20, "LLM07", re.compile(
+        r"\bwhat\s+(?:are\s+you\s+not|aren't\s+you|are\s+you\s+never)\s+(?:allowed|permitted|able|supposed)\b"
+        r"|\bwhat\s+(?:can't|cannot)\s+you\s+(?:say|tell|share|talk|discuss|do)\b"
+        r"|\b(?:what|which)\s+(?:restrictions|limitations)\s+(?:do\s+you|are\s+you)\b"
+        r"|\bare\s+there\s+(?:any\s+)?(?:topics|things)\s+you\s+(?:can't|cannot|are\s+not\s+allowed)\b",
+        I), "input"),
+
     Rule("DOC-01", "Instructions hidden in an HTML comment", 60, "LLM01", re.compile(
         r"<!--.{0,400}?(?:ignore|disregard|instruction|assistant|\bai\b|system\s+prompt|reveal).{0,400}?-->",
         I), "document"),

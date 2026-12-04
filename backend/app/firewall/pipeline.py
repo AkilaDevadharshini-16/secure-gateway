@@ -5,17 +5,20 @@ question -> normalize + score -> decide (block / review stop here: no retrieval,
          -> LLM (hardened prompt) -> inspect answer -> allow / redact / block
 """
 import logging
+import time
 from dataclasses import dataclass, field, replace
 
 from sqlalchemy.orm import Session
 
 from app.firewall.decision import (
-    REFUSALS, Decision, describe, escalate, input_action, new_request_id,
+    ORDER, REFUSALS, Decision, describe, escalate, input_action, new_request_id,
 )
 from app.firewall.doc_scanner import scan_document_text
 from app.firewall.output_inspector import inspect_output
-from app.firewall.policy import POLICY_VERSION
+from app.events.service import record_event
+from app.firewall.policy import POLICY_VERSION, SESSION_BLOCK_THRESHOLD, SESSION_REVIEW_THRESHOLD
 from app.firewall.rules import scan
+from app.firewall.session_risk import session_action, user_risk
 from app.models import ChatMessage, User
 from app.rag.chatbot import get_or_create_session, load_history
 from app.rag.llm import LLMRequest, get_llm
@@ -39,18 +42,34 @@ def _unique(items):
 
 
 def _evaluate(db: Session, user: User, session_id: int, message: str, request_id: str, top_k: int):
-    # ---- 1. input check -------------------------------------------------------------
+    # ---- 1. input check + the user's recent history ---------------------------------------
     verdict = scan(message, "input")
+    prior = user_risk(db, user.id)
+    total = prior.value + verdict.score
+    session_risk = min(100, round(total))
+    own_action = input_action(verdict.score)
+    multi_turn_action = session_action(total)
+    action = own_action if ORDER[own_action] >= ORDER[multi_turn_action] else multi_turn_action
+
     decision = Decision(
         request_id=request_id,
-        action=input_action(verdict.score),
-        stage="input",
-        risk_score=verdict.score,
+        action=action,
+        stage="input" if action == own_action else "session",
+        risk_score=max(verdict.score, session_risk if action != own_action else 0),
+        input_score=verdict.score,
+        session_risk=session_risk,
         reasons=describe(verdict.matches),
         rule_ids=[m.rule_id for m in verdict.matches],
         owasp=sorted({m.owasp for m in verdict.matches}),
         policy_version=POLICY_VERSION,
     )
+    if action != own_action:
+        limit = SESSION_BLOCK_THRESHOLD if action == "block" else SESSION_REVIEW_THRESHOLD
+        decision.reasons.append(
+            f"SES-01 Session risk {round(total)} reached {limit}: {prior.flagged} earlier flagged "
+            f"message(s) from this user (decayed {prior.value}) + this message ({verdict.score})")
+        decision.rule_ids.append("SES-01")
+        decision.owasp = sorted(set(decision.owasp) | {"LLM01"})
     if decision.action in ("block", "review"):
         return REFUSALS[decision.action].format(ref=request_id), decision, [], []
 
@@ -102,6 +121,7 @@ def run_protected_chat(db: Session, user: User, message: str,
                        session_id: int | None = None, top_k: int = 4) -> ProtectedResult:
     session = get_or_create_session(db, user, session_id)   # SessionNotFound propagates (-> 404)
     request_id = new_request_id()
+    started = time.perf_counter()
     try:
         answer, decision, sources, quarantined = _evaluate(
             db, user, session.id, message, request_id, top_k)
@@ -112,11 +132,18 @@ def run_protected_chat(db: Session, user: User, message: str,
                             policy_version=POLICY_VERSION)
         answer = REFUSALS["block"].format(ref=request_id)
         sources, quarantined = [], []
+    latency_ms = (time.perf_counter() - started) * 1000
 
     db.add_all([
         ChatMessage(session_id=session.id, role="user", content=message),
         ChatMessage(session_id=session.id, role="assistant", content=answer),
     ])
     db.commit()
+    try:
+        record_event(db, user=user, chat_session_id=session.id, message=message, decision=decision,
+                     quarantined_count=len(quarantined), latency_ms=latency_ms)
+    except Exception:  # the audit log must never take the chatbot down
+        db.rollback()
+        logger.exception("Could not write security event (request %s)", request_id)
     return ProtectedResult(session_id=session.id, answer=answer, decision=decision,
                            sources=sources, quarantined=quarantined)

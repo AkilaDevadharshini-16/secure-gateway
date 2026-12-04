@@ -54,3 +54,25 @@ class ChatMessage(Base):
     role: Mapped[str] = mapped_column(String(10))  # user | assistant
     content: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+class SecurityEvent(Base):
+    __tablename__ = "security_events"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    request_id: Mapped[str] = mapped_column(String(16), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), index=True, nullable=True)
+    username: Mapped[str] = mapped_column(String(50), index=True)
+    role: Mapped[str] = mapped_column(String(20))
+    chat_session_id: Mapped[int | None] = mapped_column(nullable=True)
+    mode: Mapped[str] = mapped_column(String(12), default="protected")
+    action: Mapped[str] = mapped_column(String(10), index=True)     # allow | redact | review | block
+    stage: Mapped[str] = mapped_column(String(12))                  # input | session | retrieval | output | error
+    input_score: Mapped[int] = mapped_column(default=0)             # this message's own risk
+    risk_score: Mapped[int] = mapped_column(default=0)              # highest risk seen for the request
+    session_risk: Mapped[int] = mapped_column(default=0)            # user's decayed risk incl. this message
+    rule_ids: Mapped[str] = mapped_column(Text, default="[]")       # JSON list
+    owasp: Mapped[str] = mapped_column(Text, default="[]")          # JSON list
+    reasons: Mapped[str] = mapped_column(Text, default="[]")        # JSON list
+    message_preview: Mapped[str] = mapped_column(String(160), default="")   # masked, truncated
+    quarantined_count: Mapped[int] = mapped_column(default=0)
+    latency_ms: Mapped[float] = mapped_column(default=0.0)

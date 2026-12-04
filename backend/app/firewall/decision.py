@@ -16,8 +16,10 @@ REFUSALS = {
 class Decision:
     request_id: str
     action: str = "allow"          # allow | redact | review | block
-    stage: str = "input"           # input | retrieval | output | error
+    stage: str = "input"           # input | session | retrieval | output | error
     risk_score: int = 0
+    input_score: int = 0
+    session_risk: int = 0
     reasons: list = field(default_factory=list)
     rule_ids: list = field(default_factory=list)
     owasp: list = field(default_factory=list)
