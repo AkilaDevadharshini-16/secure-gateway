@@ -1,7 +1,8 @@
 """Indirect-injection scanner: treats retrieved text as UNTRUSTED and cuts out poisoned sentences."""
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
+from app.firewall.config import get_config, use_config
 from app.firewall.policy import DOC_QUARANTINE_TRUSTED, DOC_QUARANTINE_UNTRUSTED
 from app.firewall.rules import scan
 
@@ -29,9 +30,11 @@ def scan_document_text(text: str, trusted: bool):
         else:
             kept.append(sentence)
 
-    # Second pass over what is left: catches an instruction split across sentences.
+    # Second pass over what is left: catches an instruction split across sentences. Rules only: the
+    # semantic model was trained on short sentences and is unreliable on a whole chunk.
     if kept:
-        whole = scan(" ".join(kept), source="document")
+        with use_config(replace(get_config(), semantic=False)):
+            whole = scan(" ".join(kept), source="document")
         if whole.score >= threshold:
             removed.append(Quarantined("[entire remaining chunk]", whole.score,
                                        [m.rule_id for m in whole.matches]))

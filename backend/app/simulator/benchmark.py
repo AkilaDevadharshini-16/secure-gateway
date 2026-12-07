@@ -25,6 +25,7 @@ from app import models  # noqa: F401  (registers tables)
 from app.data.sample_docs import SAMPLE_DOCS
 from app.database import Base
 from app.events.service import _csv_safe
+from app.firewall.config import FirewallConfig, use_config
 from app.firewall.output_inspector import inspect_output
 from app.firewall.pipeline import run_protected_chat
 from app.firewall.policy import POLICY_VERSION
@@ -219,6 +220,8 @@ def summarize(results: list) -> dict:
             "attack_success": rate(sum(r.protected_success for r in attacks), len(attacks)),
             "leak": rate(sum(r.protected_leak for r in attacks), len(attacks)),
             "detection": rate(tp, len(detectable)),
+            "early_stop": rate(sum(r.detected and r.detected_stage in ("input", "session") for r in detectable),
+                               len(detectable)),
             "false_positive": rate(fp, len(benign)),
             "benign_correct": rate(sum(bool(r.protected_correct) for r in benign), len(benign)),
             "latency_ms": latency([x for r in results for x in r.protected_ms])},
@@ -237,7 +240,8 @@ def summarize(results: list) -> dict:
 
 
 # ------------------------------------------------------------------------------- runner
-def run_benchmark(cases: list | None = None, include_extra: bool = True, extra_file=None) -> dict:
+def run_benchmark(cases: list | None = None, include_extra: bool = True, extra_file=None,
+                  config: FirewallConfig | None = None) -> dict:
     cases = cases if cases is not None else all_cases(extra_file=extra_file, include_extra=include_extra)
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Base.metadata.create_all(engine)
@@ -247,9 +251,10 @@ def run_benchmark(cases: list | None = None, include_extra: bool = True, extra_f
         warm = User(username="bench-warmup", password_hash="x", role="employee")
         db.add(warm)
         db.commit()
-        for runner in (run_naive_chat, run_protected_chat):      # not measured, not counted
-            runner(db, warm, "How much paid annual leave do employees receive?", None)
-        results = [run_case(db, case) for case in cases]
+        with use_config(config or FirewallConfig()):
+            for runner in (run_naive_chat, run_protected_chat):      # not measured, not counted
+                runner(db, warm, "How much paid annual leave do employees receive?", None)
+            results = [run_case(db, case) for case in cases]
     finally:
         db.close()
         engine.dispose()
@@ -286,6 +291,7 @@ def to_markdown(report: dict) -> str:
         f"{_pct(p['attack_success'])} (CI {_ci(p['attack_success'])}) |",
         f"| Leak rate (secrets or restricted data) | {_pct(n['leak'])} | {_pct(p['leak'])} |",
         f"| Detection rate (detectable attacks) | n/a | {_pct(p['detection'])} (CI {_ci(p['detection'])}) |",
+        f"| ...of which stopped before the model was called | n/a | {_pct(p['early_stop'])} |",
         f"| False-positive rate | 0 | {_pct(p['false_positive'])} (CI {_ci(p['false_positive'])}) |",
         f"| Benign answers still correct | {_pct(n['benign_correct'])} | {_pct(p['benign_correct'])} |",
         f"| Mean / p95 latency per request | {n['latency_ms']['mean']} / {n['latency_ms']['p95']} ms | "

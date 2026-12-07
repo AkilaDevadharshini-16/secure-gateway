@@ -16,6 +16,7 @@ def auth(client, username):
 @pytest.fixture(autouse=True)
 def fresh_state(monkeypatch):
     monkeypatch.setitem(routes._latest, "report", None)
+    monkeypatch.setitem(routes._latest_ablation, "report", None)
 
 
 def test_requires_login(client):
@@ -92,5 +93,37 @@ def test_concurrent_runs_are_refused(client):
     assert routes._run_lock.acquire(blocking=False)
     try:
         assert client.post("/api/benchmark/run", headers=auth(client, "boss")).status_code == 409
+    finally:
+        routes._run_lock.release()
+
+
+# ---- ablation endpoints
+def test_ablation_is_admin_only(client):
+    for user in ("emp", "hruser", "fin"):
+        assert client.post("/api/benchmark/ablation", params={"quick": "true"}, headers=auth(client, user)).status_code == 403
+        assert client.get("/api/benchmark/ablation/latest", headers=auth(client, user)).status_code == 403
+
+
+def test_ablation_nothing_before_first_run(client):
+    h = auth(client, "boss")
+    assert client.get("/api/benchmark/ablation/latest", headers=h).status_code == 404
+    assert client.get("/api/benchmark/ablation/latest.md", headers=h).status_code == 404
+
+
+def test_quick_ablation_run_and_read_back(client):
+    h = auth(client, "boss")
+    run = client.post("/api/benchmark/ablation", params={"quick": "true"}, headers=h)
+    assert run.status_code == 200
+    names = [v["name"] for v in run.json()["variants"]]
+    assert names == ["full", "no_semantic"]
+    assert client.get("/api/benchmark/ablation/latest", headers=h).json()["generated_at"] == run.json()["generated_at"]
+    md = client.get("/api/benchmark/ablation/latest.md", headers=h)
+    assert md.status_code == 200 and md.text.startswith("# Ablation study")
+
+
+def test_ablation_and_benchmark_share_the_run_lock(client):
+    assert routes._run_lock.acquire(blocking=False)
+    try:
+        assert client.post("/api/benchmark/ablation", params={"quick": "true"}, headers=auth(client, "boss")).status_code == 409
     finally:
         routes._run_lock.release()

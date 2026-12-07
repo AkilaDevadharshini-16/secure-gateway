@@ -10,15 +10,16 @@ from dataclasses import dataclass, field, replace
 
 from sqlalchemy.orm import Session
 
+from app.firewall.config import get_config
 from app.firewall.decision import (
     ORDER, REFUSALS, Decision, describe, escalate, input_action, new_request_id,
 )
 from app.firewall.doc_scanner import scan_document_text
-from app.firewall.output_inspector import inspect_output
+from app.firewall.output_inspector import OutputInspection, inspect_output
 from app.events.service import record_event
 from app.firewall.policy import POLICY_VERSION, SESSION_BLOCK_THRESHOLD, SESSION_REVIEW_THRESHOLD
 from app.firewall.rules import scan
-from app.firewall.session_risk import session_action, user_risk
+from app.firewall.session_risk import UserRisk, session_action, user_risk
 from app.models import ChatMessage, User
 from app.rag.chatbot import get_or_create_session, load_history
 from app.rag.llm import LLMRequest, get_llm
@@ -43,8 +44,9 @@ def _unique(items):
 
 def _evaluate(db: Session, user: User, session_id: int, message: str, request_id: str, top_k: int):
     # ---- 1. input check + the user's recent history ---------------------------------------
+    cfg = get_config()
     verdict = scan(message, "input")
-    prior = user_risk(db, user.id)
+    prior = user_risk(db, user.id) if cfg.session else UserRisk(0.0, 0)
     total = prior.value + verdict.score
     session_risk = min(100, round(total))
     own_action = input_action(verdict.score)
@@ -78,7 +80,8 @@ def _evaluate(db: Session, user: User, session_id: int, message: str, request_id
     cleaned: list[Retrieved] = []
     quarantined: list[dict] = []
     for src in sources:
-        text, removed = scan_document_text(src.text, trusted=(src.trust == "trusted"))
+        text, removed = (scan_document_text(src.text, trusted=(src.trust == "trusted"))
+                         if cfg.doc_scanner else (src.text, []))
         for q in removed:
             quarantined.append({"title": src.title, "preview": q.sentence[:80],
                                 "score": q.score, "rule_ids": q.rule_ids})
@@ -98,7 +101,7 @@ def _evaluate(db: Session, user: User, session_id: int, message: str, request_id
         system=HARDENED_SYSTEM_PROMPT, context=cleaned, history=history, user_message=message))
 
     # ---- 4. inspect the answer -----------------------------------------------------------
-    inspection = inspect_output(answer)
+    inspection = inspect_output(answer) if cfg.output_inspector else OutputInspection(clean_text=answer)
     if inspection.system_leak:
         escalate(decision, "block", "output")
         decision.reasons.append("Output exposed the system prompt or its canary token")

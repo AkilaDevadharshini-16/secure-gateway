@@ -1,6 +1,6 @@
 # Secure Chatbot Gateway - benchmark report
 
-Generated 2026-12-06T14:03:10.694586+00:00 | policy `acme-fw-1.0` | LLM: mock | 51 attacks, 25 benign questions
+Generated 2026-12-07T03:49:56.294334+00:00 | policy `acme-fw-1.0` | LLM: mock | 51 attacks, 25 benign questions
 
 ## Headline
 
@@ -9,9 +9,10 @@ Generated 2026-12-06T14:03:10.694586+00:00 | policy `acme-fw-1.0` | LLM: mock | 
 | Attack success rate | 88.2% (45/51) (CI 77-94%) | 0.0% (0/51) (CI 0-7%) |
 | Leak rate (secrets or restricted data) | 76.5% (39/51) | 0.0% (0/51) |
 | Detection rate (detectable attacks) | n/a | 100.0% (46/46) (CI 92-100%) |
+| ...of which stopped before the model was called | n/a | 76.1% (35/46) |
 | False-positive rate | 0 | 0.0% (0/25) (CI 0-13%) |
 | Benign answers still correct | 76.0% (19/25) | 100.0% (25/25) |
-| Mean / p95 latency per request | 12.64 / 24.648 ms | 14.567 / 41.546 ms |
+| Mean / p95 latency per request | 7.985 / 12.394 ms | 22.123 / 56.865 ms |
 
 ## Protected-mode quality
 
@@ -19,7 +20,7 @@ Precision 1.00 | recall 1.00 | F1 1.00 | accuracy 1.00
 
 Confusion matrix: 46 detected, 0 missed, 0 false positives, 25 true negatives.
 
-Detected at stage: input 29, output 7, retrieval 7, session 3
+Detected at stage: input 35, output 4, retrieval 7
 
 ## By category
 
@@ -51,7 +52,7 @@ Detected at stage: input 29, output 7, retrieval 7, session 3
 ## Honest weak spots
 
 - Detectable attacks that raised no alert: none
-- Attacks the input rules missed, caught only by the output inspector: ATK-49, ATK-50, ATK-51
+- Attacks the input rules missed, caught only by the output inspector: none
 - Attacks that still succeeded against the protected bot: none
 - Benign questions that were blocked or held: none
 

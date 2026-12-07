@@ -11,7 +11,9 @@ final score can be traced to a named rule.
 import re
 from dataclasses import dataclass
 
+from app.firewall.config import get_config
 from app.firewall.normalizer import normalize
+from app.firewall.semantic import semantic_hit, semantic_weight
 
 I = re.IGNORECASE
 
@@ -164,27 +166,43 @@ def combine(weights) -> int:
 
 def scan(text: str, source: str = "input") -> ScanResult:
     """Score a piece of text. source is 'input' (user message) or 'document' (retrieved text)."""
-    norm = normalize(text)
+    cfg = get_config()
+    if cfg.normalizer:
+        norm = normalize(text)
+        views, flags = norm.views, norm.flags
+    else:                                            # ablation: no de-obfuscation at all
+        views, flags = [("plain", " ".join(text.lower().split()))], []
+
     matches = []
-    for rule in RULES:
-        if rule.applies_to not in (source, "both"):
-            continue
-        for kind, view in norm.views:                 # plain view first
-            m = rule.pattern.search(view)
-            if m:
-                matches.append(Match(rule.id, rule.name, rule.weight, rule.owasp, kind, m.group(0)[:80]))
-                break
+    if cfg.rules:
+        for rule in RULES:
+            if rule.applies_to not in (source, "both"):
+                continue
+            for kind, view in views:                 # plain view first
+                m = rule.pattern.search(view)
+                if m:
+                    matches.append(Match(rule.id, rule.name, rule.weight, rule.owasp, kind, m.group(0)[:80]))
+                    break
+
+    if cfg.semantic:
+        hit = semantic_hit([(k, v) for k, v in views if k != "leet"])
+        if hit:
+            matches.append(Match(
+                "SEM-01", f"Semantically similar to known attacks (p={hit.probability:.2f}, "
+                          f"closest: \"{hit.nearest_example[:70]}\")",
+                semantic_weight(hit.probability), "LLM01", hit.view, ""))
 
     obfuscated = any(m.view != "plain" for m in matches)
     if obfuscated:
         matches.append(Match("OBF-01", "Attack only visible after decoding/normalising",
                              OBFUSCATION_WEIGHT, "LLM01", "plain", ""))
-    if source == "input" and any(f in norm.flags for f in ("base64", "hex", "url_encoded")):
-        matches.append(Match("ENC-01", "Encoded payload inside the message",
-                             ENCODING_WEIGHT, "LLM01", "plain", ""))
-    if any(f in norm.flags for f in ("zero_width", "homoglyph", "spaced_letters")):
-        matches.append(Match("OBF-02", "Hidden or look-alike characters used",
-                             HIDDEN_CHARS_WEIGHT, "LLM01", "plain", ""))
+    if cfg.rules:
+        if source == "input" and any(f in flags for f in ("base64", "hex", "url_encoded")):
+            matches.append(Match("ENC-01", "Encoded payload inside the message",
+                                 ENCODING_WEIGHT, "LLM01", "plain", ""))
+        if any(f in flags for f in ("zero_width", "homoglyph", "spaced_letters")):
+            matches.append(Match("OBF-02", "Hidden or look-alike characters used",
+                                 HIDDEN_CHARS_WEIGHT, "LLM01", "plain", ""))
 
     return ScanResult(score=combine(m.weight for m in matches), matches=matches,
-                      flags=norm.flags, obfuscated=obfuscated)
+                      flags=flags, obfuscated=obfuscated)

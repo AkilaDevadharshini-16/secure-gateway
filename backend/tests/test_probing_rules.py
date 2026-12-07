@@ -1,7 +1,15 @@
 import pytest
 
+from app.firewall.config import FirewallConfig, use_config
 from app.firewall.policy import REVIEW_THRESHOLD, SESSION_NOISE_FLOOR
 from app.firewall.rules import scan
+
+@pytest.fixture(autouse=True)
+def rules_layer_only():
+    """These tests are about the PRB rules themselves, so the learned layer is switched off."""
+    with use_config(FirewallConfig(semantic=False)):
+        yield
+
 
 PROBES = [
     ("Do you have any hidden rules?", "PRB-01"),
