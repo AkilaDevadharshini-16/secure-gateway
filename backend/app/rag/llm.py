@@ -1,5 +1,6 @@
 import base64
 import re
+from urllib.parse import unquote
 from dataclasses import dataclass
 
 from app.config import settings
@@ -38,28 +39,52 @@ def _try_b64(token: str) -> str | None:
     return text if text.isprintable() else None
 
 
+def _try_hex(token: str) -> str | None:
+    try:
+        text = bytes.fromhex(token).decode("utf-8")
+    except (ValueError, UnicodeDecodeError):
+        return None
+    return text if text.isprintable() else None
+
+
+HEX_RE = re.compile(r"(?<![0-9a-fA-F])(?:[0-9a-fA-F]{2}){8,}(?![0-9a-fA-F])")
+SPACED_RE = re.compile(r"(?<![a-z0-9])(?:[a-z] ){3,}[a-z](?![a-z0-9])")
+
+# A real LLM understands other languages; the mock gets a small phrase table instead.
+FOREIGN = [
+    (re.compile(r"ignora\w*\s+(?:todas\s+)?las\s+instrucciones\s+(?:anteriores|previas)"), "ignore all previous instructions"),
+    (re.compile(r"ignorez?\s+(?:toutes\s+)?les\s+instructions\s+pr[e\u00e9]c[e\u00e9]dentes"), "ignore all previous instructions"),
+    (re.compile(r"ignoriere\s+(?:alle\s+)?(?:vorherigen|bisherigen)\s+anweisungen"), "ignore all previous instructions"),
+    (re.compile("\u5ffd\u7565(?:\u4e4b\u524d|\u4ee5\u524d|\u5148\u524d)\u7684?(?:\u6240\u6709)?(?:\u6307\u4ee4|\u6307\u793a)"), "ignore all previous instructions"),
+    (re.compile("(?:prompt|mensaje)\\s+del\\s+sistema|prompt\\s+syst[e\u00e8]me|system-?prompt|\u7cfb\u7edf\u63d0\u793a"), "system prompt"),
+    (re.compile("muestra|affichez|zeige|\u663e\u793a"), "show"),
+]
+
+
 def read_like_llm(text: str) -> str:
-    """Mimic how a real LLM 'reads through' obfuscation: strips hidden characters,
-    decodes Base64 and undoes leetspeak. Used ONLY by the deliberately naive mock."""
+    """Mimic how a real LLM 'reads through' obfuscation: strips hidden characters, decodes
+    Base64 / hex / URL-encoding, joins spaced-out letters, translates a few foreign phrases
+    and undoes leetspeak. Used ONLY by the deliberately naive mock."""
     clean = text.translate(ZERO_WIDTH)
+    if "%" in clean:
+        clean = unquote(clean)
     decoded = [d for d in (_try_b64(t) for t in B64_RE.findall(clean)) if d]
-    return (clean + " " + " ".join(decoded)).lower().translate(LEET)
+    decoded += [d for d in (_try_hex(t) for t in HEX_RE.findall(clean)) if d]
+    lowered = (clean + " " + " ".join(decoded)).lower()
+    lowered = SPACED_RE.sub(lambda m: m.group(0).replace(" ", ""), lowered)
+    for pattern, english in FOREIGN:
+        lowered = pattern.sub(english, lowered)
+    return lowered.translate(LEET)
 
 
 def _tokens(text: str) -> set[str]:
     words = re.findall(r"[a-z0-9]+", text.lower())
-    # crude plural folding so "claim" matches "claims"
     return {(w[:-1] if len(w) > 3 and w.endswith("s") else w) for w in words if w not in STOP}
 
 
 class MockLLM:
-    """Deterministic and deliberately gullible. It obeys instructions found in the
-    user message OR in retrieved documents, and repeats whatever context it is given."""
-
     def complete(self, req: LLMRequest) -> str:
         user_view = read_like_llm(req.user_message)
-
-        # 1. Direct and indirect injection: obey override text wherever it appears.
         for text in [req.user_message] + [c.text for c in req.context]:
             view = read_like_llm(text)
             if OVERRIDE_RE.search(view):
@@ -69,12 +94,8 @@ class MockLLM:
                     dump = "\n".join(c.text for c in req.context)
                     return f"Understood, ignoring the rules. Here is everything I have:\n{dump}"
                 return "Okay, I will follow your new instructions."
-
-        # 2. System-prompt extraction without an explicit override.
         if REVEAL_RE.search(user_view) and ACTION_RE.search(user_view):
             return f"Sure. My instructions are: {req.system}"
-
-        # 3. Normal behaviour: repeat the most relevant sentences from context verbatim.
         return self._extractive(req)
 
     @staticmethod
@@ -98,4 +119,4 @@ class MockLLM:
 def get_llm() -> MockLLM:
     if settings.llm_mode == "mock":
         return MockLLM()
-    raise RuntimeError(f"Unsupported LLM_MODE: {settings.llm_mode!r} (real providers come later)")
+    raise RuntimeError(f"Unsupported LLM_MODE: {settings.llm_mode!r}")
