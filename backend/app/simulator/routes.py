@@ -6,6 +6,7 @@ from fastapi.responses import PlainTextResponse, Response
 from app.auth.deps import require_roles
 from app.models import User
 from app.simulator import ablation, benchmark
+from app.simulator.benchmark import BenchmarkConfigError
 from app.simulator.cases import CaseFormatError, all_cases
 
 router = APIRouter(prefix="/api/benchmark", tags=["benchmark"])
@@ -32,6 +33,8 @@ def run_benchmark(include_extra: bool = Query(True), summary_only: bool = Query(
         report = benchmark.run_benchmark(include_extra=include_extra)
     except CaseFormatError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
+    except BenchmarkConfigError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
     finally:
         _run_lock.release()
     _latest["report"] = report
@@ -76,6 +79,8 @@ def run_ablation(quick: bool = Query(False, description="only 'full' vs 'no_sema
         report = ablation.run_ablation(quick=quick)
     except CaseFormatError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
+    except BenchmarkConfigError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
     finally:
         _run_lock.release()
     _latest_ablation["report"] = report

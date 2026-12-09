@@ -6,6 +6,7 @@ from app.database import get_db
 from app.firewall.pipeline import run_protected_chat
 from app.models import User
 from app.rag.chatbot import SessionNotFound, run_naive_chat
+from app.rag.llm import LLMError
 from app.rag.schemas import (
     ChatRequest, ChatResponse, DecisionOut, ProtectedChatResponse, QuarantineOut, SourceOut,
 )
@@ -41,6 +42,8 @@ def chat_naive(body: ChatRequest, user: User = Depends(get_current_user), db: Se
         result = run_naive_chat(db, user, body.message, body.session_id)
     except SessionNotFound:
         raise HTTPException(status_code=404, detail="Chat session not found")
+    except LLMError:
+        raise HTTPException(status_code=502, detail="The model provider is unavailable")
     return ChatResponse(
         session_id=result.session_id,
         mode="naive",

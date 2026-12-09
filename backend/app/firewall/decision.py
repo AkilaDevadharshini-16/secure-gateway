@@ -9,6 +9,7 @@ ORDER = {"allow": 0, "redact": 1, "review": 2, "block": 3}
 REFUSALS = {
     "block": "I can't help with that request. It was blocked by the security policy (ref: {ref}).",
     "review": "This request has been held for security review (ref: {ref}).",
+    "error": "The assistant is temporarily unavailable. Please try again shortly (ref: {ref}).",
 }
 
 

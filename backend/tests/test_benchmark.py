@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from app.config import settings
 from app.data.sample_docs import SAMPLE_DOCS
 from app.models import Document, SecurityEvent, User
 from app.rag.ingestion import ingest_many
@@ -16,7 +17,11 @@ RAW_SECRETS = ["sk-acme-FAKE-0000", "Zx9-FAKE-not-real", "CANARY-SYS-4d2e", "CAN
 
 @pytest.fixture(scope="module")
 def report():
-    return run_benchmark(include_extra=False)
+    # module-scoped fixtures run before the per-test 'force mock' guard, so pin the mock model here too
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(settings, "llm_mode", "mock")
+        mp.setattr(settings, "llm_model", "")
+        yield run_benchmark(include_extra=False)
 
 
 def good(**over):

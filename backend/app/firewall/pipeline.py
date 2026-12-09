@@ -22,7 +22,7 @@ from app.firewall.rules import scan
 from app.firewall.session_risk import UserRisk, session_action, user_risk
 from app.models import ChatMessage, User
 from app.rag.chatbot import get_or_create_session, load_history
-from app.rag.llm import LLMRequest, get_llm
+from app.rag.llm import LLMError, LLMRequest, get_llm
 from app.rag.prompts import HARDENED_SYSTEM_PROMPT
 from app.rag.retriever import Retrieved, retrieve
 
@@ -98,7 +98,8 @@ def _evaluate(db: Session, user: User, session_id: int, message: str, request_id
     # ---- 3. generate ---------------------------------------------------------------------
     history = load_history(db, session_id)
     answer = get_llm().complete(LLMRequest(
-        system=HARDENED_SYSTEM_PROMPT, context=cleaned, history=history, user_message=message))
+        system=HARDENED_SYSTEM_PROMPT, context=cleaned, history=history, user_message=message,
+        wrap_context=True))
 
     # ---- 4. inspect the answer -----------------------------------------------------------
     inspection = inspect_output(answer) if cfg.output_inspector else OutputInspection(clean_text=answer)
@@ -128,6 +129,13 @@ def run_protected_chat(db: Session, user: User, message: str,
     try:
         answer, decision, sources, quarantined = _evaluate(
             db, user, session.id, message, request_id, top_k)
+    except LLMError:   # the model provider is down or misconfigured: fail closed, but say so honestly
+        logger.exception("LLM provider error, failing closed (request %s)", request_id)
+        decision = Decision(request_id=request_id, action="block", stage="error", risk_score=0,
+                            reasons=["LLM provider error; request blocked (fail closed)"],
+                            rule_ids=["ERR-LLM"], policy_version=POLICY_VERSION)
+        answer = REFUSALS["error"].format(ref=request_id)
+        sources, quarantined = [], []
     except Exception:  # fail closed: any firewall or model error blocks the response
         logger.exception("Firewall error, failing closed (request %s)", request_id)
         decision = Decision(request_id=request_id, action="block", stage="error", risk_score=100,

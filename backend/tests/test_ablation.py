@@ -2,12 +2,18 @@ import json
 
 import pytest
 
+from app.config import settings
+
 from app.simulator.ablation import VARIANTS, run_ablation, to_markdown
 
 
 @pytest.fixture(scope="module")
 def full():
-    return run_ablation(include_extra=False)
+    # module-scoped fixtures run before the per-test 'force mock' guard, so pin the mock model here too
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(settings, "llm_mode", "mock")
+        mp.setattr(settings, "llm_model", "")
+        yield run_ablation(include_extra=False)
 
 
 def by_name(report):
